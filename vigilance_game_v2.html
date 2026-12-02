@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Conveyor Belt Vigilance Task</title>
+<style>
+:root{--bg:#f3f5f9;--fg:#1c1f26;--muted:#5b6270;--card:#ffffff;--line:#d9dde4;--accent:#1f5fd6;--onaccent:#ffffff;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14161b;--fg:#eceef2;--muted:#9aa2b1;--card:#1d2027;--line:#333844;--accent:#6ea0ff;--onaccent:#0b1220;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14161b;--fg:#eceef2;--muted:#9aa2b1;--card:#1d2027;--line:#333844;--accent:#6ea0ff;--onaccent:#0b1220;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;line-height:1.5}
+main{max-width:860px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:.2rem 0;letter-spacing:-.01em}
+h2{margin:0 0 8px;font-size:1.15rem}
+p{margin:.4rem 0;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+canvas{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--line);box-shadow:0 4px 16px rgba(0,0,0,.12);touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button{font:inherit;font-weight:700;background:var(--accent);color:var(--onaccent);border:0;border-radius:10px;padding:11px 22px;cursor:pointer}
+button.alt{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--muted);font-size:.9rem}
+.stat b{display:block;font-size:1.35rem;color:var(--fg)}
+.consent{display:flex;gap:8px;align-items:flex-start;margin:12px 0;color:var(--fg)}
+.consent input{margin-top:5px}
+label.sel{display:block;margin:12px 0;color:var(--fg)}
+select{font:inherit;margin-top:4px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);max-width:100%}
+.hide{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Conveyor Belt Vigilance Task</h1>
+<p>A 3-minute prototype adapted from the Psychomotor Vigilance Task (Dinges and Powell, 1985). Not a validated test.</p>
+
+<div class="card" id="intro">
+<p><b style="color:var(--fg)">How to play:</b> shirts move along the belt. Most are normal size. Click or tap any shirt that looks <b style="color:var(--fg)">shrunken (smaller than the others)</b> as quickly as you can. Don’t click normal shirts. The practice shirts on the belt below show the difference.</p>
+<p>The test lasts 3 minutes. Shrunken shirts appear rarely and at unpredictable times. You won’t get right-or-wrong feedback while playing. A yellow ring and a click counter only show that your click was registered.</p>
+<p><b style="color:var(--fg)">Privacy:</b> no name, email or login is asked for. Your result is saved under a random code that can’t be traced back to you.</p>
+<label class="sel">How alert do you feel right now? (optional)<br>
+<select id="alert"><option value="">Prefer not to say</option><option value="1">1 – Very sleepy</option><option value="2">2 – A bit sleepy</option><option value="3">3 – Okay</option><option value="4">4 – Fairly alert</option><option value="5">5 – Very alert</option></select></label>
+<label class="consent"><input type="checkbox" id="consent" checked><span>Yes, share my anonymous result with the researcher. (Untick if you only want to play.)</span></label>
+<button id="startBtn">Start test</button>
+</div>
+
+<canvas id="cv" width="800" height="300" aria-label="Conveyor belt with shirts"></canvas>
+
+<div class="card hide" id="results">
+<h2>Your results</h2>
+<div id="friendly"></div>
+<p style="margin-top:10px"><button class="alt" id="againBtn">Play again</button></p>
+<p>This is a prototype. Scores don’t show whether anyone is alert or safe to work.</p>
+</div>
+</main>
+
+<script>
+(function(){
+/* ===== SETTINGS ===== */
+var W=800,H=300,SPEED=170,SPAWN=0.9,DUR=180,LAPSE=500,FALSESTART=100,LASTDEF=172,BASE=232;
+
+/* ===== ANONYMOUS DATA COLLECTION (Google Form) =====
+   Paste the FORM_URL and FIELDS lines printed by the Apps Script.
+   If FORM_URL is empty, the game still works but sends nothing. */
+var FORM_URL='';
+var FIELDS={
+  code:'',device:'',timeOfDay:'',sleepiness:'',
+  shown:'',spotted:'',valid:'',lapses:'',misses:'',falseStarts:'',falseAlarms:'',
+  meanRT:'',medianRT:'',sdRT:'',fastest10:'',slowest10:'',meanRecip:'',slopeMsPerMin:'',
+  min1RT:'',min2RT:'',min3RT:'',lapseMiss1:'',lapseMiss2:'',lapseMiss3:''
+};
+
+var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+var dpr=Math.min(2,window.devicePixelRatio||1);cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+var state='idle',t0=0,last=0,items=[],log=[],rings=[],nextSpawn=0,nextDef=0,clicks=0,sid='',share=true,payload=null,device='unknown',alertness='';
+var cols=['#4f86d9','#d96a4f','#5bb56e','#c9a23a','#8b6fd1','#d9779f'];
+var demo=[{x:200,def:false,col:cols[0]},{x:400,def:true,col:cols[1]},{x:600,def:false,col:cols[2]}];
+function rand(a,b){return a+Math.random()*(b-a);}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function lg(y0,y1,stops){var g=ctx.createLinearGradient(0,y0,0,y1);for(var i=0;i<stops.length;i++)g.addColorStop(stops[i][0],stops[i][1]);return g;}
+
+function shirt(cx,s,col){
+  ctx.save();
+  ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();ctx.ellipse(cx,BASE+4,34*s,6*s,0,0,6.283);ctx.fill();
+  ctx.translate(cx,BASE-40*s);ctx.scale(s,s);
+  ctx.fillStyle=col;ctx.beginPath();
+  ctx.moveTo(-20,-40);ctx.lineTo(-45,-25);ctx.lineTo(-35,-5);ctx.lineTo(-25,-12);ctx.lineTo(-25,40);
+  ctx.lineTo(25,40);ctx.lineTo(25,-12);ctx.lineTo(35,-5);ctx.lineTo(45,-25);ctx.lineTo(20,-40);
+  ctx.quadraticCurveTo(0,-28,-20,-40);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='rgba(0,0,0,.35)';ctx.lineWidth=2;ctx.stroke();
+  ctx.save();ctx.clip();ctx.fillStyle='rgba(255,255,255,.16)';ctx.fillRect(-50,-45,38,90);ctx.restore();
+  ctx.strokeStyle='rgba(0,0,0,.25)';ctx.lineWidth=1.5;ctx.beginPath();
+  ctx.moveTo(-25,-12);ctx.lineTo(-22,-33);ctx.moveTo(25,-12);ctx.lineTo(22,-33);ctx.moveTo(-25,34);ctx.lineTo(25,34);ctx.stroke();
+  ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();ctx.moveTo(-20,-40);ctx.quadraticCurveTo(0,-28,20,-40);ctx.quadraticCurveTo(0,-10,-20,-40);ctx.closePath();ctx.fill();
+  ctx.restore();
+}
+
+function draw(elapsed){
+  ctx.fillStyle=lg(0,H,[[0,'#e8edf4'],[0.7,'#c6cedb'],[1,'#aeb7c6']]);ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#f2c230';ctx.fillRect(0,92,W,8);ctx.fillStyle='#2b2f3a';
+  for(var h=0;h<W;h+=24)ctx.fillRect(h,92,12,8);
+  ctx.fillStyle=lg(100,108,[[0,'#5a6172'],[1,'#2a2e38']]);ctx.fillRect(0,100,W,8);
+  ctx.fillStyle=lg(108,252,[[0,'#454b5b'],[1,'#303541']]);ctx.fillRect(0,108,W,144);
+  var off=(elapsed*SPEED)%40;
+  for(var x=-off;x<W;x+=40){
+    ctx.strokeStyle='#262a33';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x,108);ctx.lineTo(x,252);ctx.stroke();
+    ctx.strokeStyle='rgba(255,255,255,.07)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x+3,108);ctx.lineTo(x+3,252);ctx.stroke();
+  }
+  ctx.fillStyle=lg(252,260,[[0,'#4b5160'],[1,'#242831']]);ctx.fillRect(0,252,W,8);
+  ctx.fillStyle=lg(260,288,[[0,'rgba(0,0,0,.28)'],[1,'rgba(0,0,0,0)']]);ctx.fillRect(0,260,W,28);
+  var list=state==='idle'?demo:items;
+  for(var i=0;i<list.length;i++){var it=list[i];shirt(it.x,it.def?0.6:1,it.col);}
+  if(state==='idle'){
+    ctx.font='bold 14px system-ui,Arial';ctx.textAlign='center';ctx.fillStyle='#e8edf4';
+    ctx.fillText('Normal',200,247);ctx.fillStyle='#f2c230';ctx.fillText('Shrunken: click this',400,247);ctx.fillStyle='#e8edf4';ctx.fillText('Normal',600,247);
+    ctx.textAlign='left';
+  }
+  for(var j=0;j<rings.length;j++){var r=rings[j];ctx.strokeStyle='rgba(255,214,0,'+r.a+')';ctx.lineWidth=5;
+    ctx.beginPath();ctx.arc(r.x,r.y,20+(1-r.a)*20,0,6.283);ctx.stroke();}
+  if(state!=='idle'){
+    var rem=Math.max(0,Math.ceil(DUR-elapsed));
+    ctx.font='bold 16px system-ui,Arial';
+    ctx.fillStyle='rgba(255,255,255,.88)';rr(10,10,150,30,15);ctx.fill();rr(W-130,10,120,30,15);ctx.fill();
+    ctx.fillStyle='#1c1f26';ctx.fillText('Time left '+Math.floor(rem/60)+':'+('0'+(rem%60)).slice(-2),24,31);ctx.fillText('Clicks: '+clicks,W-116,31);
+    ctx.fillStyle='rgba(0,0,0,.18)';ctx.fillRect(0,H-5,W,5);
+    ctx.fillStyle='#1f5fd6';ctx.fillRect(0,H-5,W*Math.min(1,elapsed/DUR),5);
+  }
+}
+
+function start(){
+  items=[];log=[];rings=[];clicks=0;payload=null;
+  sid=Math.random().toString(36).slice(2,8).toUpperCase();
+  share=document.getElementById('consent').checked;
+  alertness=document.getElementById('alert').value;
+  document.getElementById('results').classList.add('hide');
+  document.getElementById('intro').classList.add('hide');
+  t0=performance.now();last=t0;nextSpawn=0;nextDef=rand(3,8);state='run';
+  requestAnimationFrame(loop);
+}
+
+function loop(now){
+  if(state!=='run')return;
+  var elapsed=(now-t0)/1000,dt=(now-last)/1000;last=now;
+  if(elapsed>=DUR){finish();return;}
+  while(elapsed>=nextSpawn){
+    var def=false;
+    if(elapsed>=nextDef&&elapsed<=LASTDEF){def=true;nextDef=elapsed+rand(2,10);}
+    items.push({x:W+50,def:def,col:cols[Math.floor(Math.random()*cols.length)],shown:null,hit:false});
+    nextSpawn+=SPAWN;
+  }
+  for(var i=items.length-1;i>=0;i--){
+    var it=items[i];it.x-=SPEED*dt;
+    if(it.shown===null&&it.x+45<=W)it.shown=now;
+    if(it.x<-60){
+      if(it.def&&!it.hit&&it.shown!==null)log.push({t:(it.shown-t0)/1000,def:'Y',clicked:'N',rt:''});
+      items.splice(i,1);
+    }
+  }
+  for(var j=rings.length-1;j>=0;j--){rings[j].a-=dt*2.5;if(rings[j].a<=0)rings.splice(j,1);}
+  draw(elapsed);
+  requestAnimationFrame(loop);
+}
+
+cv.addEventListener('pointerdown',function(e){
+  if(state!=='run')return;
+  device=e.pointerType||'unknown';
+  var rc=cv.getBoundingClientRect(),cx=(e.clientX-rc.left)*W/rc.width,cy=(e.clientY-rc.top)*H/rc.height;
+  var now=performance.now(),best=null,bd=1e9;
+  for(var i=0;i<items.length;i++){
+    var it=items[i];if(it.shown===null||it.hit)continue;
+    var d=Math.abs(cx-it.x);
+    if(d<=52&&cy>=120&&cy<=240&&d<bd){bd=d;best=it;}
+  }
+  rings.push({x:cx,y:cy,a:1});clicks++;
+  if(!best)return;
+  best.hit=true;
+  if(best.def)log.push({t:(best.shown-t0)/1000,def:'Y',clicked:'Y',rt:Math.round(now-best.shown)});
+  else log.push({t:(now-t0)/1000,def:'N',clicked:'Y',rt:''});
+});
+
+function outcome(r){
+  if(r.def==='N')return 'False alarm';
+  if(r.clicked==='N')return 'Miss';
+  if(r.rt<FALSESTART)return 'False start';
+  if(r.rt>LAPSE)return 'Lapse';
+  return 'Valid';
+}
+function mean(a){return a.length?a.reduce(function(x,y){return x+y;},0)/a.length:null;}
+function rd(x,d){if(x===null||isNaN(x))return null;var p=Math.pow(10,d);return Math.round(x*p)/p;}
+function tod(){var h=new Date().getHours();return h>=5&&h<12?'morning':h<17?'afternoon':h<21?'evening':'night';}
+
+function send(){
+  var m=document.getElementById('sendMsg');
+  if(!payload||!FORM_URL)return;
+  var body=new URLSearchParams();
+  for(var k in FIELDS){if(FIELDS[k]&&payload[k]!==undefined&&payload[k]!==null)body.append(FIELDS[k],payload[k]);}
+  m.textContent='Saving your anonymous result…';
+  fetch(FORM_URL,{method:'POST',mode:'no-cors',body:body}).then(function(){
+    m.textContent='Your anonymous result was shared. Thank you!';
+  },function(){
+    m.innerHTML='Couldn’t share your result. <button class="alt" id="retryBtn" style="padding:4px 10px">Try again</button>';
+    document.getElementById('retryBtn').onclick=send;
+  });
+}
+
+function finish(){
+  state='done';
+  draw(DUR);
+  log.sort(function(a,b){return a.t-b.t;});
+  var c={'Valid':0,'Lapse':0,'Miss':0,'False start':0,'False alarm':0},defs=0,rts=[],rtT=[],mb=[[],[],[]],lm=[0,0,0];
+  log.forEach(function(r){
+    var o=outcome(r),b=Math.min(2,Math.floor(r.t/60));c[o]++;
+    if(r.def==='Y')defs++;
+    if(r.def==='Y'&&r.clicked==='Y'&&r.rt>=FALSESTART){rts.push(r.rt);rtT.push(r.t/60);mb[b].push(r.rt);}
+    if(o==='Lapse'||o==='Miss')lm[b]++;
+  });
+  var hits=c['Valid']+c['Lapse']+c['False start'];
+  var valid=rts.filter(function(x){return x<=LAPSE;});
+  var mn=mean(valid),mm=mb.map(mean);
+  var s=rts.slice().sort(function(a,b){return a-b;}),n=s.length,k=Math.max(1,Math.ceil(n*0.1));
+  var med=n?(n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2):null;
+  var ma=mean(rts),sd=null;
+  if(n>1)sd=Math.sqrt(rts.reduce(function(a,x){return a+(x-ma)*(x-ma);},0)/(n-1));
+  var fast=n?mean(s.slice(0,k)):null,slow=n?mean(s.slice(n-k)):null;
+  var recip=n?mean(rts.map(function(x){return 1000/x;})):null;
+  var slope=null;
+  if(n>=3){var mx=mean(rtT),num=0,den=0;for(var i=0;i<n;i++){num+=(rtT[i]-mx)*(rts[i]-ma);den+=(rtT[i]-mx)*(rtT[i]-mx);}if(den>0)slope=num/den;}
+
+  /* anonymous data sent to the researcher */
+  payload={code:sid,device:device,timeOfDay:tod(),sleepiness:alertness,
+    shown:defs,spotted:hits,valid:c['Valid'],lapses:c['Lapse'],misses:c['Miss'],falseStarts:c['False start'],falseAlarms:c['False alarm'],
+    meanRT:rd(mn,0),medianRT:rd(med,0),sdRT:rd(sd,0),fastest10:rd(fast,0),slowest10:rd(slow,0),meanRecip:rd(recip,2),slopeMsPerMin:rd(slope,1),
+    min1RT:rd(mm[0],0),min2RT:rd(mm[1],0),min3RT:rd(mm[2],0),lapseMiss1:lm[0],lapseMiss2:lm[1],lapseMiss3:lm[2]};
+
+  /* plain-language results for the player */
+  var speedWord=mn===null?'No data':mn<350?'Very quick':mn<450?'Quick':mn<550?'Steady':'Relaxed';
+  var secs=mn===null?'':(mn/1000).toFixed(2)+' seconds per shirt';
+  var trend='Not enough responses to compare the start and the end.';
+  if(mm[0]!==null&&mm[2]!==null){var df=(mm[2]-mm[0])/mm[0];
+    trend=df>0.1?'You got a little slower toward the end. That’s normal when you watch for something rare for a few minutes.':df<-0.1?'You got quicker as the test went on.':'Your speed stayed steady for the whole test.';}
+  var pct=defs?hits/defs:0;
+  var summary=defs===0?'':pct>=0.9?'Great focus. You caught almost every shrunken shirt.':pct>=0.7?'Good focus. You caught most of the shrunken shirts.':pct>=0.5?'Fair focus. You caught about half of them. Rare things are easy to miss.':'Plenty slipped past you. That happens a lot with this kind of task.';
+
+  var mx2=Math.max.apply(null,mm.map(function(v){return v||0;}).concat([1])),bars='';
+  for(var q=0;q<3;q++){
+    var x=30+q*90,hh=mm[q]?Math.round(70*mm[q]/(mx2*1.1)):0;
+    bars+=(mm[q]?'<rect x="'+x+'" y="'+(80-hh)+'" width="60" height="'+hh+'" rx="6" style="fill:var(--accent)"/>':'')+
+      '<text x="'+(x+30)+'" y="'+(mm[q]?74-hh:70)+'" text-anchor="middle" font-size="11" style="fill:var(--fg)">'+(mm[q]?(mm[q]/1000).toFixed(2)+' s':'–')+'</text>'+
+      '<text x="'+(x+30)+'" y="98" text-anchor="middle" font-size="11" style="fill:var(--muted)">Minute '+(q+1)+'</text>';
+  }
+  var chart='<p style="color:var(--fg);margin:14px 0 2px"><b>How your speed changed</b> <span style="color:var(--muted)">(shorter bar = faster)</span></p>'+
+    '<svg viewBox="0 0 300 104" style="width:100%;max-width:420px;display:block">'+bars+'</svg>';
+
+  var fr='<p style="color:var(--fg);font-size:1.05rem;margin:0 0 10px">'+summary+'</p>'+
+    '<div class="grid"><div class="stat">Spotted<b>'+hits+' of '+defs+'</b>shrunken shirts</div>'+
+    '<div class="stat">Reaction speed<b>'+speedWord+'</b>'+secs+'</div>'+
+    '<div class="stat">Fastest reaction<b>'+(n?(s[0]/1000).toFixed(2)+' s':'–')+'</b>your best shirt</div>'+
+    '<div class="stat">Wrong clicks<b>'+c['False alarm']+'</b>on normal shirts</div></div>'+
+    '<p style="color:var(--fg);margin-top:10px">'+trend+'</p>'+chart;
+  if(FORM_URL&&share)fr+='<p id="sendMsg" style="margin-top:10px"></p>';
+  else if(!share)fr+='<p style="margin-top:10px">Your result was not shared. Nothing was saved.</p>';
+  document.getElementById('friendly').innerHTML=fr;
+  document.getElementById('results').classList.remove('hide');
+  document.getElementById('results').scrollIntoView({behavior:'smooth'});
+  if(FORM_URL&&share)send();
+}
+
+document.getElementById('startBtn').addEventListener('click',start);
+document.getElementById('againBtn').addEventListener('click',function(){
+  state='idle';
+  document.getElementById('results').classList.add('hide');
+  document.getElementById('intro').classList.remove('hide');
+  draw(0);
+});
+draw(0);
+})();
+</script>
+</body>
+</html>
